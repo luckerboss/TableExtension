@@ -1,84 +1,32 @@
-import { useRef, useState, type FormEvent } from "react";
-import { Select } from "radix-ui";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   Check,
-  ChevronDown,
   Folder as FolderIcon,
   Link2,
   Trash2,
 } from "lucide-react";
+import { useI18n, type TranslationKey } from "../i18n";
+import { ChoiceField, type Choice } from "./ui/choice-field";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
-import {
-  siteAddress,
-  type Board,
-  type Tile,
-  type Size,
-  type Theme,
-  type Folder,
-} from "../data";
+import type {
+  Board,
+  Tile,
+  Size,
+  Language,
+  Folder,
+} from "../board/model";
+import type { TileDraft } from "../board/operations";
+import { siteAddress } from "../lib/siteAddress";
 
-type Choice = readonly [string, string];
-export const themes: readonly (readonly [Theme, string])[] = [
-  ["dusk", "Сумерки"],
-  ["tide", "Прилив"],
-  ["ember", "Янтарь"],
-];
-function ChoiceField({
-  id,
-  label,
-  value,
-  onChange,
-  options,
-  destination = false,
-}: {
-  id: string;
-  label: string;
-  value: string;
-  onChange: (v: string) => void;
-  options: readonly Choice[];
-  destination?: boolean;
-}) {
-  return (
-    <div className="field">
-      <label htmlFor={id}>{label}</label>
-      <Select.Root value={value} onValueChange={onChange}>
-        <Select.Trigger id={id} data-slot="select-trigger">
-          <Select.Value />
-          <Select.Icon asChild>
-            <ChevronDown />
-          </Select.Icon>
-        </Select.Trigger>
-        <Select.Portal>
-          <Select.Content
-            data-slot="select-content"
-            data-destination={destination ? "" : undefined}
-            position="popper"
-            sideOffset={4}
-          >
-            <Select.Viewport>
-              {options.map(([key, name]) => (
-                <Select.Item data-slot="select-item" key={key} value={key}>
-                  <Select.ItemIndicator data-slot="select-item-indicator">
-                    <Check />
-                  </Select.ItemIndicator>
-                  <Select.ItemText>{name}</Select.ItemText>
-                </Select.Item>
-              ))}
-            </Select.Viewport>
-          </Select.Content>
-        </Select.Portal>
-      </Select.Root>
-    </div>
-  );
-}
-function destinations(folders: Folder[]): Choice[] {
+function destinations(folders: Folder[], homeLabel: string): Choice[] {
   return [
-    ["home", "Быстрые ссылки"],
+    ["home", homeLabel],
     ...folders.map((f): Choice => [f.id, f.name]),
   ];
 }
 function Actions({ close, text }: { close: () => void; text: string }) {
+  const { t } = useI18n();
   return (
     <div className="modal-actions">
       <Button
@@ -87,7 +35,7 @@ function Actions({ close, text }: { close: () => void; text: string }) {
         className="secondary"
         onClick={close}
       >
-        Отмена
+        {t.cancel}
       </Button>
       <Button type="submit" className="primary">
         <span className="action-label" key={text}>
@@ -95,6 +43,50 @@ function Actions({ close, text }: { close: () => void; text: string }) {
         </span>
       </Button>
     </div>
+  );
+}
+function NameField({ name, setName, link }: { name: string; setName: (name: string) => void; link: boolean }) {
+  const { t } = useI18n();
+  return (
+      <div className="field">
+        <label htmlFor="entry-name">{t.name}</label>
+        <Input
+          id="entry-name"
+          required
+          maxLength={80}
+          value={name}
+          placeholder={link ? t.linkExample : t.folderExample}
+          onChange={(e) => setName(e.target.value)}
+        />
+      </div>
+  );
+}
+function AddressField({ url, setUrl, error, clearError, required = true }: {
+  required?: boolean; url: string; setUrl: (url: string) => void; error: TranslationKey | ""; clearError: () => void;
+}) {
+  const { t } = useI18n();
+  return (
+          <div className="field">
+            <label htmlFor="entry-url">{t.siteAddress}</label>
+            <Input
+              id="entry-url"
+              required={required}
+              inputMode="url"
+              placeholder={t.addressExample}
+              value={url}
+              aria-invalid={!!error}
+              aria-describedby={error ? "url-error" : undefined}
+              onChange={(e) => {
+                setUrl(e.target.value);
+                clearError();
+              }}
+            />
+            {error && (
+              <span role="alert" className="field-error" id="url-error">
+                {error && t[error]}
+              </span>
+            )}
+          </div>
   );
 }
 export function AddForm({
@@ -108,11 +100,12 @@ export function AddForm({
   save: (item: Tile, parent?: string) => void;
   close: () => void;
 }) {
+  const { t } = useI18n();
   const [link, setLink] = useState(true),
     [name, setName] = useState(""),
     [url, setUrl] = useState(""),
     [location, setLocation] = useState(parent || "home"),
-    [error, setError] = useState("");
+    [error, setError] = useState<TranslationKey | "">("");
   function submit(evt: FormEvent) {
     evt.preventDefault();
     if (!name.trim()) return;
@@ -123,7 +116,7 @@ export function AddForm({
     }
     const address = siteAddress(url);
     if (!address) {
-      setError("Введите адрес сайта, например example.com.");
+      setError("invalidAddress");
       return;
     }
     save(
@@ -133,9 +126,9 @@ export function AddForm({
   }
   return (
     <form className="modal-form" onSubmit={submit}>
-      <div className="modes" role="group" aria-label="Тип элемента">
+      <div className="modes" role="group" aria-label={t.itemType}>
         <button type="button" aria-pressed={link} onClick={() => setLink(true)}>
-          <Link2 /> Ссылка
+          <Link2 /> {t.link}
         </button>
         <button
           type="button"
@@ -145,48 +138,17 @@ export function AddForm({
             setError("");
           }}
         >
-          <FolderIcon /> Папка
+          <FolderIcon /> {t.folder}
         </button>
       </div>
-      <div className="field">
-        <label htmlFor="entry-name">Название</label>
-        <Input
-          id="entry-name"
-          required
-          maxLength={80}
-          value={name}
-          placeholder={link ? "Например, Figma" : "Например, Проекты"}
-          onChange={(e) => setName(e.target.value)}
-        />
-      </div>
+      <NameField name={name} setName={setName} link={link} />
       <div className="link-fields" data-visible={link} inert={!link}>
         <div className="link-fields-inner">
-          <div className="field">
-            <label htmlFor="entry-url">Адрес сайта</label>
-            <Input
-              id="entry-url"
-              required={link}
-              inputMode="url"
-              placeholder="https://example.com"
-              value={url}
-              aria-invalid={!!error}
-              aria-describedby={error ? "url-error" : undefined}
-              onChange={(e) => {
-                setUrl(e.target.value);
-                setError("");
-              }}
-            />
-            {error && (
-              <span role="alert" className="field-error" id="url-error">
-                {error}
-              </span>
-            )}
-          </div>
+          <AddressField required={link} url={url} setUrl={setUrl} error={error} clearError={() => setError("")} />
           <ChoiceField
             id="entry-folder"
-            label="Куда добавить"
-            options={destinations(folders)}
-            destination
+            label={t.destination}
+            options={destinations(folders, t.quickLinks)}
             value={location}
             onChange={setLocation}
           />
@@ -194,12 +156,12 @@ export function AddForm({
       </div>
       <Actions
         close={close}
-        text={link ? "Добавить ссылку" : "Создать папку"}
+        text={link ? t.addLink : t.createFolder}
       />
     </form>
   );
 }
-export type Appearance = Pick<Board, "theme" | "size" | "showSearch">;
+export type Appearance = Pick<Board, "theme" | "size" | "showSearch" | "weatherCity" | "language">;
 export function SettingsForm({
   board,
   apply,
@@ -209,30 +171,37 @@ export function SettingsForm({
   apply: (settings: Appearance) => void;
   close: () => void;
 }) {
+  const { t, language: savedLanguage } = useI18n();
+  const [language, setLanguage] = useState(savedLanguage);
+  const themes = [["dusk", t.dusk], ["tide", t.tide], ["ember", t.ember]] as const;
   const [size, setSize] = useState(board.size),
     [theme, setTheme] = useState(board.theme),
-    [showSearch, setShowSearch] = useState(board.showSearch !== false);
+    [showSearch, setShowSearch] = useState(board.showSearch !== false),
+    [city, setCity] = useState(board.weatherCity || "Москва");
   return (
     <form
       className="modal-form"
       onSubmit={(e) => {
         e.preventDefault();
-        apply({ theme, size, showSearch });
+        apply({ theme, size, showSearch, language, weatherCity: city.trim() || "Москва" });
       }}
     >
       <ChoiceField
         id="density"
-        label="Размер карточек"
+        label={t.tileSize}
         value={size}
         onChange={(v) => setSize(v as Size)}
         options={[
-          ["small", "Компактные"],
-          ["medium", "Обычные"],
-          ["large", "Большие"],
+          ["small", t.small],
+          ["medium", t.medium],
+          ["large", t.large],
         ]}
       />
+      <ChoiceField id="language" label={t.language} value={language}
+        onChange={(value) => setLanguage(value as Language)}
+        options={[["ru", "Русский"], ["en", "English"]]} />
       <fieldset className="field">
-        <legend>Фон табло</legend>
+        <legend>{t.background}</legend>
         <div className="wallpaper-picker">
           {themes.map(([key, name]) => (
             <button
@@ -258,56 +227,29 @@ export function SettingsForm({
           checked={showSearch}
           onChange={(e) => setShowSearch(e.target.checked)}
         />
-        Показывать строку поиска на табло
+        {t.showSearch}
       </label>
-      <Actions close={close} text="Применить" />
+      <div className="field">
+        <label htmlFor="weather-city">{t.weatherCity}</label>
+        <Input id="weather-city" value={city} maxLength={100}
+          placeholder={t.cityExample} onChange={(e) => setCity(e.target.value)} />
+      </div>
+      <Actions close={close} text={t.apply} />
     </form>
   );
 }
-export function MoveForm({
-  tile,
-  parent,
-  folders,
-  move,
-  remove,
-  close,
-}: {
-  tile: Tile;
-  parent?: string;
-  folders: Folder[];
-  move: (parent?: string) => void;
-  remove: () => void;
-  close: () => void;
+function DeleteControls({ isSite: link, disabled, remove, children }: {
+  isSite: boolean; disabled: boolean; remove: () => void;
+  children: (confirm: boolean) => ReactNode;
 }) {
-  const [where, setWhere] = useState(parent || "home"),
-    [confirm, setConfirm] = useState(false);
+  const { t } = useI18n();
+  const [confirm, setConfirm] = useState(false);
   const deleteButton = useRef<HTMLButtonElement>(null);
-  const link = "url" in tile;
-  const changed = link && where !== (parent || "home");
-  return (
-    <form
-      className="modal-form"
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (!confirm) {
-          if (changed) move(where === "home" ? undefined : where);
-          else close();
-        }
-      }}
-    >
-      {link && (
-        <ChoiceField
-          id="move-to"
-          label="Переместить в"
-          destination
-          value={where}
-          onChange={setWhere}
-          options={destinations(folders)}
-        />
-      )}
+  return <>
       <div className="modal-actions move-actions">
         <Button
           ref={deleteButton}
+          disabled={disabled}
           variant="outline"
           className="secondary delete-action"
           type="button"
@@ -316,11 +258,9 @@ export function MoveForm({
           onClick={() => setConfirm(true)}
         >
           <Trash2 />
-          Удалить
+          {t.delete}
         </Button>
-        <Button className="primary" type="submit" disabled={confirm}>
-          {changed ? "Переместить" : "Готово"}
-        </Button>
+        {children(confirm)}
       </div>
       {confirm && (
         <div
@@ -331,11 +271,12 @@ export function MoveForm({
         >
           <p id="delete-question">
             {link
-              ? "Удалить ссылку с табло?"
-              : "Удалить папку? Ссылки из неё останутся в быстром доступе."}
+              ? t.deleteLinkQuestion
+              : t.deleteFolderQuestion}
           </p>
           <div className="modal-actions">
             <Button
+              disabled={disabled}
               autoFocus
               className="secondary"
               type="button"
@@ -345,19 +286,74 @@ export function MoveForm({
                 deleteButton.current?.focus();
               }}
             >
-              Отмена
+              {t.cancel}
             </Button>
             <Button
               className="primary"
               variant="destructive"
               type="button"
+              disabled={disabled}
               onClick={remove}
             >
-              {link ? "Удалить ссылку" : "Удалить папку"}
+              {link ? t.deleteLink : t.deleteFolder}
             </Button>
           </div>
         </div>
       )}
-    </form>
-  );
+  </>;
+}
+
+export function EditForm({ tile, parent, folders, save, remove, close }: {
+  tile: Tile;
+  parent?: string;
+  folders: Folder[];
+  save: (draft: TileDraft) => Promise<TranslationKey | undefined>;
+  remove: () => Promise<TranslationKey | undefined>;
+  close: () => void;
+}) {
+  const { t } = useI18n();
+  const link = "url" in tile;
+  const [name, setName] = useState(tile.name);
+  const [url, setUrl] = useState(link ? tile.url : "");
+  const [location, setLocation] = useState(parent || "home");
+  const [error, setError] = useState<TranslationKey | "">("");
+  const [pending, setPending] = useState(false);
+  const busy = useRef(false);
+  const form = useRef<HTMLFormElement>(null);
+  useEffect(() => { form.current?.querySelector<HTMLInputElement>("#entry-name")?.focus(); }, []);
+  const options = destinations(folders, t.quickLinks);
+  if (!options.some(([id]) => id === location)) options.push([location, t.missingDestination]);
+  async function run(action: () => Promise<TranslationKey | undefined>) {
+    if (busy.current) return;
+    busy.current = true;
+    setPending(true);
+    try { setError((await action()) || ""); }
+    finally { busy.current = false; setPending(false); }
+  }
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!name.trim()) { setError("requiredField"); return; }
+    const address = link ? siteAddress(url) : undefined;
+    if (link && !address) { setError("invalidAddress"); return; }
+    void run(() => save(link
+      ? { type: "site", name, url: address!, parent: location === "home" ? undefined : location }
+      : { type: "folder", name }));
+  }
+  return <form ref={form} className="modal-form" onSubmit={submit} aria-busy={pending}>
+    <fieldset className="editor-fields" disabled={pending}>
+      <NameField name={name} setName={setName} link={link} />
+      {link && <>
+        <AddressField url={url} setUrl={setUrl} error={error === "invalidAddress" ? error : ""} clearError={() => setError("")} />
+        <ChoiceField id="move-to" label={t.editDestination} value={location}
+          onChange={(value) => { setLocation(value); setError(""); }} options={options} />
+      </>}
+    </fieldset>
+    {error && error !== "invalidAddress" && <p className="field-error" role="alert">{t[error]}</p>}
+    <DeleteControls isSite={link} disabled={pending} remove={() => void run(remove)}>
+      {(confirm) => <div className="modal-actions">
+        <Button type="button" className="secondary" variant="outline" disabled={pending} onClick={close}>{t.cancel}</Button>
+        <Button type="submit" className="primary" disabled={pending || confirm}>{t.save}</Button>
+      </div>}
+    </DeleteControls>
+  </form>;
 }

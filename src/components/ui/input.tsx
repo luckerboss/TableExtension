@@ -1,8 +1,10 @@
 import * as React from "react";
 
 import { cn } from "@/lib/utils";
+import { useI18n } from "@/i18n";
 
-function Input({ className, type, ...props }: React.ComponentProps<"input">) {
+function Input({ className, type, onInvalid, onInput, ...props }: React.ComponentProps<"input">) {
+  const { t } = useI18n();
   return (
     <input
       type={type}
@@ -14,6 +16,15 @@ function Input({ className, type, ...props }: React.ComponentProps<"input">) {
         className,
       )}
       {...props}
+      onInvalid={(event) => {
+        onInvalid?.(event);
+        if (!event.defaultPrevented && event.currentTarget.validity.valueMissing)
+          event.currentTarget.setCustomValidity(t.requiredField);
+      }}
+      onInput={(event) => {
+        event.currentTarget.setCustomValidity("");
+        onInput?.(event);
+      }}
     />
   );
 }

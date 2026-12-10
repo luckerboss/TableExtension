@@ -1,87 +1,48 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { Link2 } from "lucide-react";
-import { extension, siteAddress } from "../data";
-
-function nativeIconUrl(base: string, address: string) {
-  const url = new URL(base);
-  url.searchParams.set("pageUrl", address);
-  url.searchParams.set("size", "64");
-  return url.href;
-}
-async function iconBytes(url: string) {
-  const response = await fetch(url);
-  if (!response.ok) return new Uint8Array();
-  return new Uint8Array(await response.arrayBuffer());
-}
-
-let missingIcon: Promise<Uint8Array> | undefined;
-async function cachedIcon(page: URL) {
-  const base = extension?.runtime?.getURL("/_favicon/");
-  if (!base) return;
-  // Chrome may return its default globe for a page missing from the icon cache.
-  missingIcon ??= iconBytes(
-    nativeIconUrl(base, "https://missing.invalid/"),
-  ).catch(() => new Uint8Array());
-  const empty = await missingIcon;
-  const pages = new Set([page.href, page.origin + "/"]);
-  for (const address of pages) {
-    const url = nativeIconUrl(base, address);
-    const icon = await iconBytes(url).catch(() => new Uint8Array());
-    if (
-      icon.length &&
-      (icon.length !== empty.length ||
-        icon.some((byte, i) => byte !== empty[i]))
-    )
-      return url;
-  }
-}
+import { siteAddress } from "../lib/siteAddress";
+import { readIconCache } from "../siteIcons/cache";
+import { resolveSiteIcon } from "../siteIcons/resolve";
+import type { MeasuredIcon } from "../siteIcons/candidates";
+import { findChromeIcon } from "../platform/chrome";
 
 export function SiteIcon({ address }: { address: string }) {
-  const [sources, setSources] = useState<string[]>([]);
-  const [index, setIndex] = useState(0);
+  const normalized = siteAddress(address);
+  const [icon, setIcon] = useState<(MeasuredIcon & { displayUrl: string }) | undefined>();
   useEffect(() => {
     let active = true;
-    const valid = siteAddress(address);
-    if (!valid) return;
-    const page = new URL(valid);
-    const bundled = ["ozon.ru", "www.ozon.ru"].includes(page.hostname)
-      ? "./brands/ozon.png"
-      : undefined;
-    async function resolve() {
-      const cached = bundled || (await cachedIcon(page).catch(() => undefined));
-      const paths = [
-        "/favicon.ico",
-        "/favicon.svg",
-        "/apple-touch-icon.png",
-        "/favicon-32x32.png",
-      ];
-      if (active) {
-        setIndex(0);
-        setSources([
-          ...(cached ? [cached] : []),
-          ...paths.map((path) => new URL(path, page).href),
-        ]);
-      }
+    let objectUrl: string | undefined;
+    let resolved = false;
+    setIcon(undefined);
+    if (!normalized) return;
+    function show(result?: MeasuredIcon) {
+      if (!active || !result) return;
+      const previous = objectUrl;
+      objectUrl = result.blob ? URL.createObjectURL(result.blob) : undefined;
+      setIcon({ ...result, displayUrl: objectUrl ? objectUrl + new URL(result.sourceUrl).hash : result.sourceUrl });
+      if (previous) URL.revokeObjectURL(previous);
     }
-    void resolve();
-    return () => {
-      active = false;
-    };
-  }, [address]);
-  return (
-    <span className="mark" aria-hidden="true">
-      {sources[index] ? (
-        <img
-          className="site-favicon"
-          src={sources[index]}
-          alt=""
-          referrerPolicy="no-referrer"
-          draggable={false}
-          onError={() => setIndex(index + 1)}
-        />
-      ) : (
-        <Link2 />
-      )}
-    </span>
-  );
+    void (async () => {
+      show(await readIconCache(normalized));
+      // Show a native cached favicon while remote metadata is still being inspected.
+      void findChromeIcon(new URL(normalized)).then((url) => {
+        if (url && active && !resolved && !objectUrl)
+          setIcon({ sourceUrl: url, displayUrl: url, width: 32, height: 32, vector: false, fallback: true });
+      }).catch(() => {});
+      show(await resolveSiteIcon(normalized));
+      resolved = true;
+    })();
+    return () => { active = false; if (objectUrl) URL.revokeObjectURL(objectUrl); };
+  }, [normalized]);
+  // Chrome may return an upscaled bitmap; its requested size is not proof of source quality.
+  const limit = icon ? Math.min(icon.width, icon.height, icon.fallback ? 16 : Infinity) : 0;
+  const style: CSSProperties | undefined = icon && !icon.vector ? {
+    maxWidth: `min(100%, calc(${limit}px / var(--site-icon-scale, 1)))`,
+    maxHeight: `min(100%, calc(${limit}px / var(--site-icon-scale, 1)))`,
+  } : undefined;
+  return <span className="mark site-mark" aria-hidden="true">
+    {icon ? <img className="site-favicon" src={icon.displayUrl} style={style}
+      data-icon-source={icon.sourceUrl} data-icon-width={icon.width} data-icon-vector={icon.vector}
+      alt="" referrerPolicy="no-referrer" draggable={false} onError={() => setIcon(undefined)} /> : <Link2 />}
+  </span>;
 }

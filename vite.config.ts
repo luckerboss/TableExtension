@@ -25,6 +25,7 @@ export default defineConfig({
     },
   ],
   build: {
+    outDir: "build/dist",
     modulePreload: false,
     cssCodeSplit: false,
     assetsInlineLimit: (name) => name.endsWith(".woff2") || undefined,

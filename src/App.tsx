@@ -1,8 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   ArrowUpRight,
-  Folder as FolderIcon,
-  GripVertical,
   LayoutGrid,
   Plus,
   Search,
@@ -14,115 +12,41 @@ import {
   DialogTitle,
   DialogDescription,
 } from "./components/ui/dialog";
-import { SiteIcon } from "./components/SiteIcon";
+import { I18nProvider, getI18n, type TranslationKey } from "./i18n";
+import { Clock } from "./components/Clock";
+import { TileCard } from "./components/TileCard";
 import { Input } from "./components/ui/input";
-import { AddForm, MoveForm, SettingsForm } from "./components/BoardForms";
-import {
-  changeBoard,
-  deleteTile,
-  extension,
-  findTile,
-  initial,
-  listenForBoardChanges,
-  loadBoard,
-  relocate,
-  siteAddress,
-  type Board,
-  type Folder,
-  type Site,
-  type Tile,
-} from "./data";
-const marks = import.meta.glob<string>("./brands/*.svg", {
-  eager: true,
-  import: "default",
-  query: "?inline",
-});
-const colors: Record<string, string> = {
-  vk: "#0077ff",
-  youtube: "#ff002b",
-  telegram: "#229ed9",
-  gmail: "#dc4238",
-  googledrive: "#189c52",
-  claude: "#ca7857",
-  spotify: "#16af55",
-  kinopoisk: "#f36716",
-  maildotru: "#076fff",
-  react: "#0083ab",
-  miro: "#d3a90c",
-  linear: "#6466de",
-  figma: "#bd52b8",
-};
-function Mark({ item }: { item: Site }) {
-  const brand = item.brand;
-  if (!brand || brand === "ozon")
-    return <SiteIcon key={item.url} address={item.url} />;
-  const text = brand === "hh" ? "hh" : brand === "doka" ? "Д" : null;
-  return (
-    <span
-      className={"mark " + (brand || "")}
-      aria-hidden="true"
-      style={{ color: colors[brand || ""] || "#242427" }}
-    >
-      {brand === "avito" ? (
-        <span className="dots">
-          <i />
-          <i />
-          <i />
-          <i />
-        </span>
-      ) : text ? (
-        <strong>{text}</strong>
-      ) : (
-        <i
-          className="glyph"
-          style={{
-            maskImage: 'url("' + marks["./brands/" + brand + ".svg"] + '")',
-          }}
-        />
-      )}
-    </span>
-  );
-}
-function Clock() {
-  const [now, setNow] = useState(() => new Date());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), 10000);
-    return () => clearInterval(timer);
-  }, []);
-  return (
-    <div className="clockface">
-      <time>
-        {now.toLocaleTimeString("ru-RU", {
-          hour: "2-digit",
-          minute: "2-digit",
-        })}
-      </time>
-      <span>
-        {now.toLocaleDateString("ru-RU", {
-          weekday: "long",
-          day: "numeric",
-          month: "long",
-        })}
-      </span>
-    </div>
-  );
-}
+import { AddForm, EditForm, SettingsForm } from "./components/BoardForms";
+import { initial, type Board, type Folder, type Tile } from "./board/model";
+import { addTile, deleteTile, findTile, applyDropIntent, editTile, BoardEditError, type TileDraft } from "./board/operations";
+import { changeBoard, listenForBoardChanges, loadBoard } from "./board/storage";
+import { useBoardDrag } from "./board/useBoardDrag";
+import { searchOrNavigate } from "./platform/navigation";
+import { resolveSiteIcon } from "./siteIcons/resolve";
+import { hasAllSiteIconAccess } from "./platform/chrome";
+
 type Panel =
   | { type: "settings" }
   | { type: "add"; parent?: string }
   | { type: "folder"; id: string }
-  | { type: "move"; item: Tile; parent?: string };
+  | { type: "edit"; item: Tile; parent?: string };
 export default function App() {
   const [board, setBoard] = useState(initial),
     [ready, setReady] = useState(false),
-    [error, setError] = useState("");
+    [error, setError] = useState<TranslationKey | "">("");
+  const { t, language } = getI18n(board.language);
   const [panel, setPanel] = useState<Panel>({ type: "settings" }),
     [open, setOpen] = useState(false),
-    [query, setQuery] = useState(""),
-    [over, setOver] = useState("");
+    [query, setQuery] = useState("");
   const opener = useRef<HTMLElement | null>(null),
-    input = useRef<HTMLInputElement>(null),
-    dragged = useRef<string | null>(null);
+    input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    let active = true;
+    void hasAllSiteIconAccess().then((allowed) => {
+      if (active && !allowed) setError((current) => current || "iconAccessUnavailable");
+    });
+    return () => { active = false; };
+  }, []);
   useEffect(() => {
     let active = true,
       revision = 0;
@@ -135,7 +59,7 @@ export default function App() {
           setReady(true);
         }
       } catch {
-        if (active) setError("Не удалось загрузить настройки табло.");
+        if (active) setError("loadError");
       }
     };
     const unsubscribe = listenForBoardChanges(refresh);
@@ -169,7 +93,7 @@ export default function App() {
       setBoard(await loadBoard());
       return true;
     } catch {
-      setError("Не удалось сохранить изменения.");
+      setError("saveError");
       return false;
     }
   }
@@ -187,157 +111,80 @@ export default function App() {
     panel.type === "folder"
       ? folders.find((f) => f.id === panel.id)
       : undefined;
-  const moving =
-    panel.type === "move"
-      ? findTile(board.tiles, panel.item.id) || panel.item
-      : undefined;
+  function finishEditor(current = board) {
+    if (panel.type === "edit" && panel.parent && current.tiles.some((tile) =>
+      tile.id === panel.parent && "children" in tile)) {
+      const id = panel.item.id;
+      setPanel({ type: "folder", id: panel.parent });
+      requestAnimationFrame(() => {
+        const target = document.querySelector<HTMLElement>(
+          '.folder-tiles [data-edit-id="' + CSS.escape(id) + '"]') ||
+          document.querySelector<HTMLElement>('[data-slot="dialog-content"]');
+        target?.focus();
+      });
+    } else close();
+  }
+  async function saveEditor(mutate: (current: Board) => Board): Promise<TranslationKey | undefined> {
+    try {
+      const latest = await changeBoard(mutate);
+      setBoard(latest);
+      finishEditor(latest);
+    } catch (error) {
+      return error instanceof BoardEditError ? error.reason : "saveError";
+    }
+  }
   async function search(e: FormEvent) {
     e.preventDefault();
     const text = query.trim();
     if (!text) return;
-    const address = siteAddress(text);
-    if (!address && extension) {
-      try {
-        await extension.search.query({ text });
-      } catch {
-        setError("Не удалось выполнить поиск.");
-      }
-      return;
+    try {
+      await searchOrNavigate(text);
+    } catch {
+      setError("searchError");
     }
-    window.open(
-      address || "https://www.google.com/search?q=" + encodeURIComponent(text),
-      "_blank",
-      "noopener,noreferrer",
-    );
   }
+
   function add(item: Tile, parent?: string) {
-    void update((b) => {
-      if (
-        parent &&
-        "url" in item &&
-        b.tiles.some((t) => t.id === parent && "children" in t)
-      )
-        return {
-          ...b,
-          tiles: b.tiles.map((t) =>
-            t.id === parent && "children" in t
-              ? { ...t, children: [...t.children, item] }
-              : t,
-          ),
-        };
-      return { ...b, tiles: [...b.tiles, item] };
-    }).then((ok) => {
+    void update((b) => addTile(b, item, parent)).then((ok) => {
       if (!ok) return;
+      // Also resolve links hidden beyond the first four folder thumbnails.
+      if ("url" in item) void resolveSiteIcon(item.url);
       if (panel.type === "add" && parent && parent === panel.parent)
         show({ type: "folder", id: parent });
       else close();
     });
   }
+  const drag = useBoardDrag(board, open ? (panel.type === "folder" ? panel.id : null) : undefined,
+    (intent) => void update((current) => applyDropIntent(current, intent, () => ({
+      id: crypto.randomUUID(), name: getI18n(current.language).t.newFolderName,
+    }))));
   function tileCard(tile: Tile, parent?: string) {
-    const isFolder = "children" in tile;
-    const content = (
-      <>
-        {isFolder ? (
-          <span className="mosaic">
-            {tile.children.length ? (
-              tile.children
-                .slice(0, 4)
-                .map((child) => <Mark key={child.id} item={child} />)
-            ) : (
-              <FolderIcon />
-            )}
-          </span>
-        ) : (
-          <Mark item={tile} />
-        )}
-        <span className="caption">{tile.name}</span>
-      </>
-    );
-    return (
-      <article
-        key={tile.id}
-        className="tilebox"
-        data-group={isFolder || undefined}
-        data-over={over === tile.id || undefined}
-        draggable
-        onDragStart={(e) => {
-          dragged.current = tile.id;
-          e.dataTransfer.setData("text/plain", tile.id);
-          e.dataTransfer.effectAllowed = "move";
-        }}
-        onDragEnd={() => {
-          dragged.current = null;
-          setOver("");
-        }}
-        onDragOver={(e) => {
-          if (dragged.current && dragged.current !== tile.id) {
-            e.preventDefault();
-            setOver(tile.id);
-          }
-        }}
-        onDragLeave={() => setOver("")}
-        onDrop={(e) => {
-          e.preventDefault();
-          const source = dragged.current;
-          dragged.current = null;
-          setOver("");
-          if (!source || source === tile.id) return;
-          void update((b) => {
-            const from = findTile(b.tiles, source);
-            if (isFolder && from && "url" in from)
-              return relocate(b, source, tile.id);
-            return relocate(b, source, parent, tile.id);
-          });
-        }}
-      >
-        {isFolder ? (
-          <button
-            type="button"
-            className="tileface"
-            onClick={() => show({ type: "folder", id: tile.id })}
-          >
-            {content}
-          </button>
-        ) : (
-          <a
-            draggable={false}
-            className="tileface"
-            href={tile.url}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            {content}
-          </a>
-        )}
-        <button
-          type="button"
-          className="grip"
-          aria-label={"Переместить: " + tile.name}
-          onClick={() => show({ type: "move", item: tile, parent })}
-        >
-          <GripVertical />
-        </button>
-      </article>
-    );
+    return <TileCard key={tile.id} tile={tile}
+      dropAction={drag.intent?.target.id === tile.id ? drag.intent.action : undefined}
+      dragging={drag.draggingId === tile.id}
+      onOpenFolder={(id) => show({ type: "folder", id })}
+      onEdit={(item) => show({ type: "edit", item, parent })}
+      dragHandlers={drag.handlers(tile, parent)} />;
   }
   const title =
     panel.type === "settings"
-      ? "Настройки табло"
+      ? t.settingsTitle
       : panel.type === "add"
-        ? "Добавить на табло"
-        : panel.type === "move"
-          ? "Переместить карточку"
-          : folder?.name || "Папка";
+        ? t.addTitle
+        : panel.type === "edit"
+          ? ("url" in panel.item ? t.editTabTitle : t.editFolderTitle)
+          : folder?.name || t.folder;
   const description =
     panel.type === "settings"
-      ? "Настройте отображение быстрых ссылок."
+      ? t.settingsDescription
       : panel.type === "add"
-        ? "Сохраните ссылку или создайте новую папку."
-        : panel.type === "move"
-          ? moving?.name
-          : "Сайты в папке";
+        ? t.addDescription
+        : panel.type === "edit"
+          ? t.editDescription
+          : t.folderDescription;
   return (
-    <div className="scene">
+    <I18nProvider language={language}>
+    <div className="scene" data-drag-active={!!drag.draggingId || undefined}>
       {ready && (
         <img
           className="wallpaper"
@@ -356,7 +203,7 @@ export default function App() {
             <i />
             <i />
           </span>
-          Табло
+          {t.appName}
         </div>
         <button
           type="button"
@@ -365,18 +212,18 @@ export default function App() {
           onClick={() => show({ type: "settings" })}
         >
           <Settings />
-          Настройки
+          {t.settings}
         </button>
       </header>
       <main className="desk">
-        <Clock />
+        <Clock city={ready ? board.weatherCity || "Москва" : undefined} />
         {board.showSearch !== false && (
           <form role="search" className="omni" onSubmit={search}>
             <Search />
             <Input
               ref={input}
-              aria-label="Поиск в интернете или адрес сайта"
-              placeholder="Введите запрос или адрес сайта"
+              aria-label={t.searchLabel}
+              placeholder={t.searchPlaceholder}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => {
@@ -388,7 +235,7 @@ export default function App() {
               }}
             />
             {query ? (
-              <button aria-label="Перейти">
+              <button aria-label={t.go}>
                 <ArrowUpRight />
               </button>
             ) : (
@@ -399,7 +246,7 @@ export default function App() {
         <div className="shelf">
           <h1>
             <LayoutGrid />
-            Быстрый доступ
+            {t.quickAccess}
           </h1>
           <button
             type="button"
@@ -407,15 +254,24 @@ export default function App() {
             onClick={() => show({ type: "add" })}
           >
             <Plus />
-            Добавить
+            {t.add}
           </button>
         </div>
-        <div className="tiles" data-density={board.size}>
+        <div className="tiles" data-board-grid="home" data-density={board.size}>
           {ready && board.tiles.map((t) => tileCard(t))}
         </div>
       </main>
-      <Dialog open={open} onOpenChange={setOpen}>
+      <Dialog open={open} onOpenChange={(value) => {
+        if (!value && panel.type === "edit") finishEditor();
+        else setOpen(value);
+      }}>
         <DialogContent
+          onOpenAutoFocus={(e) => {
+            if (folder) {
+              e.preventDefault();
+              (e.target as HTMLElement).focus();
+            }
+          }}
           onCloseAutoFocus={(e) => {
             e.preventDefault();
             if (opener.current?.isConnected) opener.current.focus();
@@ -446,30 +302,28 @@ export default function App() {
               save={add}
             />
           )}
-          {panel.type === "move" && moving && (
-            <MoveForm
-              key={moving.id}
-              tile={moving}
-              parent={panel.parent}
-              folders={folders}
-              close={close}
-              move={(p) => void commit((b) => relocate(b, moving.id, p))}
-              remove={() => void commit((b) => deleteTile(b, moving.id))}
-            />
+          {panel.type === "edit" && (
+            <EditForm key={panel.item.id} tile={panel.item} parent={panel.parent}
+              folders={folders} close={() => finishEditor()}
+              save={(draft: TileDraft) => saveEditor((current) => editTile(current, panel.item.id, draft))}
+              remove={() => saveEditor((current) => {
+                if (!findTile(current.tiles, panel.item.id)) throw new BoardEditError("itemMissing");
+                return deleteTile(current, panel.item.id);
+              })} />
           )}
           {panel.type === "folder" && folder && (
             <>
-              <div className="folder-tiles" data-density={board.size}>
+              <div className="folder-tiles" data-board-grid={folder.id} data-density={board.size}>
                 {folder.children.map((t) => tileCard(t, folder.id))}
               </div>
-              {!folder.children.length && <p>В этой папке пока нет ссылок.</p>}
+              {!folder.children.length && <p>{t.emptyFolder}</p>}
               <button
                 type="button"
                 className="folder-add"
                 onClick={() => show({ type: "add", parent: folder.id })}
               >
                 <Plus />
-                Добавить ссылку
+                {t.addLink}
               </button>
             </>
           )}
@@ -482,9 +336,10 @@ export default function App() {
           className="board-error"
           onClick={() => setError("")}
         >
-          {error}
+          {error && t[error]}
         </button>
       )}
     </div>
+    </I18nProvider>
   );
 }

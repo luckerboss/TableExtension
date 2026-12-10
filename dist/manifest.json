@@ -17,7 +17,7 @@
     "128": "icon-128.png"
   },
   "host_permissions": [
-    "https://api.open-meteo.com/*",
-    "https://geocoding-api.open-meteo.com/*"
+    "https://*/*",
+    "http://*/*"
   ]
 }
