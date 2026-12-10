@@ -3,7 +3,7 @@ export type Folder = { id: string; name: string; children: Site[] };
 export type Tile = Site | Folder;
 export type Theme = "dusk" | "tide" | "ember";
 export type Size = "small" | "medium" | "large";
-export type Language = "ru" | "en";
+export type Language = "ru" | "en" | "es";
 export type Board = {
   tiles: Tile[];
   theme: Theme;

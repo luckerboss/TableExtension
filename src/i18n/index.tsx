@@ -2,14 +2,17 @@ import { createContext, useContext, useEffect, type ReactNode } from "react";
 import type { Language } from "../board/model";
 import { ru } from "./ru";
 import { en } from "./en";
+import { es } from "./es";
 
 export type TranslationKey = keyof typeof ru;
+const dictionaries = { ru, en, es };
+const locales: Record<Language, string> = { ru: "ru-RU", en: "en-US", es: "es-ES" };
 export function getI18n(value?: Language) {
-  const language: Language = value === "en" ? "en" : "ru";
+  const language: Language = value === "en" || value === "es" ? value : "ru";
   return {
     language,
-    locale: language === "en" ? "en-US" : "ru-RU",
-    t: (language === "en" ? en : ru) as Record<TranslationKey, string>,
+    locale: locales[language],
+    t: dictionaries[language] as Record<TranslationKey, string>,
   };
 }
 

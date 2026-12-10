@@ -199,7 +199,7 @@ export function SettingsForm({
       />
       <ChoiceField id="language" label={t.language} value={language}
         onChange={(value) => setLanguage(value as Language)}
-        options={[["ru", "Русский"], ["en", "English"]]} />
+        options={[["ru", "Русский"], ["en", "English"], ["es", "Español"]]} />
       <fieldset className="field">
         <legend>{t.background}</legend>
         <div className="wallpaper-picker">

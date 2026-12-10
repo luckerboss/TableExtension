@@ -104,6 +104,7 @@ try {
         options:[...c.querySelectorAll('[role=option]')].map(e=>e.textContent)};
     })()`);
     assert.equal(state.selected,expected); assert.equal(state.aria,'true');
+    if (id === 'language') assert.deepEqual(state.options,['Русский','English','Español']);
     assert(state.visible); assert(state.aligned); assert(state.label);
     assert.equal(state.indicator,'none');
     assert(['rgb(247, 247, 246)','rgb(236, 236, 234)'].includes(state.background),JSON.stringify(state));
@@ -115,7 +116,9 @@ try {
     await evaluate(`document.querySelector('#${id}').focus()`);
     await key('ArrowDown');
     await waitFor('document.querySelector("[data-slot=select-content][data-state=open]")');
-    await key(position); await key('Enter');
+    if (position === 'en') { await key('Home'); await key('ArrowDown'); }
+    else await key(position);
+    await key('Enter');
     await waitFor('!document.querySelector("[data-slot=select-content]")');
   };
   await settings();
@@ -123,7 +126,7 @@ try {
   await choose('density','Home'); await inspectSelect('density','Компактные');
   await choose('density','End'); await inspectSelect('density','Большие');
   await choose('density','Home'); await choose('density','ArrowDown');
-  await choose('language','End');
+  await choose('language','en');
   assert.equal(await evaluate('document.documentElement.lang'),'ru','Draft must not change UI');
   await choose('density','Home');
   await click('.wallpaper-picker button:last-child');
@@ -137,7 +140,7 @@ try {
   assert.equal(await evaluate('document.querySelector(".search-visibility input").checked'),true);
   assert.equal(await evaluate('document.querySelector(".wallpaper-picker [aria-pressed=true]").textContent'),'Прилив');
   // A failed storage write must leave the saved language and active UI untouched.
-  await choose('language','End');
+  await choose('language','en');
   await evaluate(`window.restoreSet=Storage.prototype.setItem;Storage.prototype.setItem=function(k,v){if(k==='tablo.board.v1')throw Error('test failure');return restoreSet.call(this,k,v)}`);
   await click('.modal-actions .primary');
   await waitFor('document.querySelector(".board-error")');
@@ -146,7 +149,7 @@ try {
   assert.deepEqual(await evaluate('JSON.parse(localStorage.getItem("tablo.board.v1"))'),legacy);
   await evaluate('Storage.prototype.setItem=restoreSet'); await close();
   // Successful save switches the entire interface without a page navigation.
-  await settings(); await choose('language','End'); await click('.modal-actions .primary');
+  await settings(); await choose('language','en'); await click('.modal-actions .primary');
   await waitFor('document.documentElement.lang==="en"'); await delay(200);
   assert.equal(await evaluate('window.noReloadMarker'),12345);
   assert.equal(await evaluate('document.title'),'New tab');
@@ -203,15 +206,48 @@ try {
   await fs.writeFile(path.join(root,'build/i18n-settings.png'),Buffer.from(shot.data,'base64')); await close();
   await click('.shelf button'); await click('.modal-actions .primary');
   assert.equal(await evaluate('document.querySelector("#entry-name").validationMessage'),'Заполните это поле.'); await close();
+  // Spanish is the third option and keeps the existing board intact.
+  await evaluate('window.noReloadMarker=67890');
+  await settings(); await choose('language','End');
+  assert.equal(await evaluate('document.querySelector("#language").textContent'),'Español');
+  assert.equal(await evaluate('document.documentElement.lang'),'ru','Spanish draft must not change UI');
+  await click('.modal-actions .secondary'); await delay(200);
+  assert.equal(await evaluate('document.documentElement.lang'),'ru');
+  await settings(); await choose('language','End'); await click('.modal-actions .primary');
+  await waitFor('document.documentElement.lang==="es"'); await delay(200);
+  assert.equal(await evaluate('window.noReloadMarker'),67890);
+  assert.equal(await evaluate('document.title'),'Nueva pestaña');
+  assert.equal(await evaluate('document.querySelector(".settings-btn").textContent'),'Configuración');
+  assert.equal(await evaluate('document.querySelector(".omni input").placeholder'),'Introduce una búsqueda o una dirección web');
+  assert.equal(await evaluate('document.querySelector(".weather").textContent'),'El tiempo no está disponible');
+  assert.equal(await evaluate('document.querySelector(".clockface > span").textContent'),await evaluate('new Date().toLocaleDateString("es-ES",{weekday:"long",day:"numeric",month:"long"})'));
+  assert.deepEqual(await evaluate('JSON.parse(localStorage.getItem("tablo.board.v1")).tiles'),legacy.tiles);
+  assert.equal(await evaluate('JSON.parse(localStorage.getItem("tablo.board.v1")).language'),'es');
+  await settings(); await inspectSelect('language','Español'); await inspectSelect('density','Medianas');
+  assert.equal(await evaluate('document.querySelector("[data-slot=dialog-title]").textContent'),'Configuración de Tabs');
+  assert.equal(await evaluate('document.querySelector("[data-slot=dialog-close]").textContent'),'Cerrar');
+  assert.deepEqual(await evaluate('[...document.querySelectorAll(".wallpaper-picker button")].map(e=>e.textContent)'),['Crepúsculo','Marea','Ámbar']);
+  const spanishShot=await call('Page.captureScreenshot',{format:'png'});
+  await fs.writeFile(path.join(root,'build/i18n-settings-es.png'),Buffer.from(spanishShot.data,'base64')); await close();
+  await click('.shelf button'); await click('.modal-actions .primary');
+  assert.equal(await evaluate('document.querySelector("#entry-name").validationMessage'),'Completa este campo.');
+  await input('#entry-name','Mi enlace'); await input('#entry-url','bad address'); await click('.modal-actions .primary');
+  assert.equal(await evaluate('document.querySelector("#url-error").textContent'),'Introduce la dirección de un sitio web, por ejemplo, example.com.');
+  await close(); await click('.tilebox .grip'); await click('.delete-action');
+  assert.equal(await evaluate('document.querySelector("#delete-question").textContent'),'¿Eliminar este enlace de Tabs?'); await close();
+  await call('Page.reload'); await waitFor('document.documentElement.lang==="es"&&document.querySelector(".settings-btn:not(:disabled)")');
+  await settings(); await inspectSelect('language','Español'); await close();
   // Actual extension persistence uses the same Board key and survives new-tab reloads.
   await call('Page.navigate',{url:'chrome://newtab/'}); await waitFor('document.querySelector(".settings-btn:not(:disabled)")');
-  await settings(); await choose('language','End'); await click('.modal-actions .primary');
-  await waitFor('document.documentElement.lang==="en"');
-  assert.equal(await evaluate('(async()=> (await chrome.storage.local.get("tablo.board.v1"))["tablo.board.v1"].language)()'),'en');
-  await call('Page.reload'); await waitFor('document.documentElement.lang==="en"&&document.querySelector(".settings-btn:not(:disabled)")');
+  for (const [position,language] of [['End','es'],['en','en'],['Home','ru']]) {
+    await settings(); await choose('language',position); await click('.modal-actions .primary');
+    await waitFor(`document.documentElement.lang===${JSON.stringify(language)}`);
+    assert.equal(await evaluate('(async()=> (await chrome.storage.local.get("tablo.board.v1"))["tablo.board.v1"].language)()'),language);
+    await call('Page.reload'); await waitFor(`document.documentElement.lang===${JSON.stringify(language)}&&document.querySelector(".settings-btn:not(:disabled)")`);
+  }
   const errors=events.filter(e=>e.method==='Runtime.exceptionThrown'||(e.method==='Network.loadingFailed'&&e.params.errorText.includes('ERR_FILE_NOT_FOUND')));
   assert.equal(errors.length,0,JSON.stringify(errors));
-  const report={browser:version.Browser,passed:true,checks:['legacy/new default RU','RU → EN → RU without reload','Cancel and Escape discard drafts','failed save retains language','language persists in localStorage and extension storage','all four selects: keyboard, checked row, popup position, labels and restored focus','separate wallpaper checkmark and search checkbox','localized errors, delete confirmations, Dialog close, date/time and weather','user names unchanged','narrow settings'],selects:results,errors};
+  const report={browser:version.Browser,passed:true,checks:['legacy/new default RU','RU → EN → RU → ES','language order: Русский, English, Español','Cancel and Escape discard drafts','failed save retains language','RU/EN/ES persist in extension storage; Spanish persists in file preview','all four selects: keyboard, checked row, popup position, labels and restored focus','separate wallpaper checkmark and search checkbox','localized errors, delete confirmations, Dialog close, date/time and weather','user names unchanged','narrow settings in Spanish'],selects:results,errors};
   await fs.writeFile(path.join(root,'build/i18n-verification.json'),JSON.stringify(report,null,2));
   console.log(JSON.stringify(report,null,2));
   await send('Browser.close');
