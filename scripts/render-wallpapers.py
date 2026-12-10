@@ -1,4 +1,4 @@
-"""Render the original Tablo ribbon at native resolution. Requires numpy and Pillow."""
+"""Render the original Tabs ribbon at native resolution. Requires numpy and Pillow."""
 import argparse
 from pathlib import Path
 

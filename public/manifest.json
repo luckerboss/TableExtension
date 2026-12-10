@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "Табло",
+  "name": "Tabs",
   "version": "0.2.2",
   "description": "Новая вкладка с плитками сайтов, папками и темами.",
   "chrome_url_overrides": {

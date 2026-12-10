@@ -1,4 +1,4 @@
-// Погода под часами. Город берём из настроек табло, результат храним полчаса.
+// Погода под часами. Город берём из настроек Tabs, результат храним полчаса.
 import * as React from "react";
 import { useI18n, type TranslationKey } from "../i18n";
 type Place = { name: string; latitude: number; longitude: number };

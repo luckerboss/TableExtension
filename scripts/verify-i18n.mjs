@@ -177,7 +177,7 @@ try {
   await inspectSelect('move-to','Quick links');
   await choose('move-to','End'); await inspectSelect('move-to','Работа пользователя');
   await click('.delete-action');
-  assert.equal(await evaluate('document.querySelector("#delete-question").textContent'),'Remove this link from Tablo?');
+  assert.equal(await evaluate('document.querySelector("#delete-question").textContent'),'Remove this link from Tabs?');
   await close();
   await click('.tilebox[data-group] .grip'); await click('.delete-action');
   assert.match(await evaluate('document.querySelector("#delete-question").textContent'),/Its links will stay/); await close();
